@@ -201,6 +201,79 @@ export async function realpathExistingPrefix(target: string): Promise<string | u
     }
 }
 
+/**
+ * Resolves an absolute target in one pass while preserving the meaning of `..` before existing
+ * links. If a component does not exist yet, the remaining path is appended textually and flagged
+ * when it contains `..`: that component may be created as a symlink by a later archive entry,
+ * which would change what `..` refers to.
+ */
+export async function resolvePathForSymlink(
+    target: string,
+): Promise<{ path: string; hasUnresolvedParentTraversal: boolean }> {
+    const parsedTarget = splitRawPath(target);
+    let current = parsedTarget.root;
+    const remaining = [...parsedTarget.components];
+    let symlinkFollows = 0;
+
+    while (remaining.length > 0) {
+        const component = remaining.shift() as string;
+        if (component === ".") {
+            continue;
+        }
+        if (component === "..") {
+            current = path.dirname(current);
+            continue;
+        }
+
+        const candidate = path.join(current, component);
+        let stat: Awaited<ReturnType<typeof fs.lstat>>;
+        try {
+            stat = await fs.lstat(candidate);
+        } catch (error) {
+            if (isMissingPathError(error)) {
+                return {
+                    path: path.join(current, component, ...remaining),
+                    hasUnresolvedParentTraversal: remaining.includes(".."),
+                };
+            }
+            throw error;
+        }
+
+        if (!stat.isSymbolicLink()) {
+            current = candidate;
+            continue;
+        }
+        if (++symlinkFollows > maxSymlinkFollows) {
+            const error = new Error(`Too many symbolic links encountered, path: "${target}"`);
+            (error as NodeJS.ErrnoException).code = "ELOOP";
+            throw error;
+        }
+
+        const linkTarget = await fs.readlink(candidate);
+        const parsedLinkTarget = splitRawPath(linkTarget);
+        if (path.isAbsolute(linkTarget)) {
+            current =
+                process.platform === "win32" && parsedLinkTarget.root === path.sep
+                    ? path.parse(current).root
+                    : parsedLinkTarget.root;
+        }
+        remaining.unshift(...parsedLinkTarget.components);
+    }
+    return { path: current, hasUnresolvedParentTraversal: false };
+}
+
+function splitRawPath(target: string): { root: string; components: string[] } {
+    const root = path.parse(target).root;
+    const separator = process.platform === "win32" ? /[\\/]+/ : /\/+/;
+    return {
+        root,
+        components: target
+            .slice(root.length)
+            .split(separator)
+            .filter((component) => component.length > 0),
+    };
+}
+
 function isMissingPathError(error: unknown): boolean {
     return (
         typeof error === "object" &&

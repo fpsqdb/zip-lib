@@ -242,11 +242,16 @@ class EntryContext implements IEntryContext {
         // but the kernel resolves ".." after following the links in front of it, which may even
         // be links that this extraction did not create. This is only reached for symlink entries
         // with `safeSymlinksOnly`, so the resolution is not on the hot path.
-        const resolvedPath = await exfs.realpathExistingPrefix(rawTarget);
-        if (resolvedPath === undefined) {
-            return { isOutside: false, resolvedPath: textualTarget };
+        const resolution = await exfs.resolvePathForSymlink(rawTarget);
+        if (resolution.hasUnresolvedParentTraversal) {
+            // The missing component may be created as a symlink by a later entry. In that
+            // case, the parent traversal is applied to the link target and can leave the root.
+            return { isOutside: true, resolvedPath: rawTarget };
         }
-        return { isOutside: exfs.isOutside(this.realTargetFolder, resolvedPath), resolvedPath };
+        return {
+            isOutside: exfs.isOutside(this.realTargetFolder, resolution.path),
+            resolvedPath: resolution.path,
+        };
     }
 
     public async isOutsideTargetFolder(tpath: string): Promise<IOutsideTargetInfo> {

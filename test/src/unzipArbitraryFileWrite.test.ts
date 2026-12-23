@@ -376,6 +376,72 @@ describe("unzip, safeSymlinksOnly=false", () => {
 });
 
 describe("unzip, safeSymlinksOnly=true", () => {
+    it("refuses parent traversal after a component that a later entry creates as a link, safeSymlinksOnly=true", async () => {
+        const SYMLINK_MODE = 0o120000 | 0o0777;
+        const sandbox = node_fs.mkdtempSync(path.join(node_fs.realpathSync(os.tmpdir()), "zl-"));
+        const zipPath = path.join(sandbox, "evil.zip");
+        const extract = path.join(sandbox, "extract");
+        try {
+            // `a` does not exist when `b` is checked. Creating `a` later would make the kernel
+            // resolve `a/..` through the new link, outside the extraction folder.
+            await writeZip(zipPath, [
+                { name: "b", data: "a/..", mode: SYMLINK_MODE },
+                { name: "a", data: ".", mode: SYMLINK_MODE },
+            ]);
+            await expectNamedError(
+                () =>
+                    zl.extract(zipPath, extract, {
+                        overwrite: true,
+                        safeSymlinksOnly: true,
+                        symlinkAsFileOnWindows: false,
+                    }),
+                "AF_ILLEGAL_TARGET",
+                "refuses parent traversal after a component that a later entry creates as a link, safeSymlinksOnly=true",
+            );
+            expect(node_fs.existsSync(path.join(extract, "b"))).toBe(false);
+        } finally {
+            node_fs.rmSync(sandbox, { recursive: true, force: true });
+        }
+    });
+
+    it("refuses unresolved parent traversal reached through an existing dangling link, safeSymlinksOnly=true", async () => {
+        const SYMLINK_MODE = 0o120000 | 0o0777;
+        const sandbox = node_fs.mkdtempSync(path.join(node_fs.realpathSync(os.tmpdir()), "zl-"));
+        const existingLinkZip = path.join(sandbox, "existing-link.zip");
+        const zipPath = path.join(sandbox, "evil.zip");
+        const extract = path.join(sandbox, "extract");
+        try {
+            // Leave a dangling link whose target depends on a component that does not exist yet.
+            await writeZip(existingLinkZip, [
+                { name: "link", data: `future${path.sep}..`, mode: SYMLINK_MODE },
+            ]);
+            await zl.extract(existingLinkZip, extract, {
+                overwrite: true,
+                symlinkAsFileOnWindows: false,
+            });
+
+            // Following the existing link would otherwise make `b` point outside after `future`
+            // is created as a link to the extraction folder.
+            await writeZip(zipPath, [
+                { name: "b", data: "link", mode: SYMLINK_MODE },
+                { name: "future", data: ".", mode: SYMLINK_MODE },
+            ]);
+            await expectNamedError(
+                () =>
+                    zl.extract(zipPath, extract, {
+                        overwrite: false,
+                        safeSymlinksOnly: true,
+                        symlinkAsFileOnWindows: false,
+                    }),
+                "AF_ILLEGAL_TARGET",
+                "refuses unresolved parent traversal reached through an existing dangling link, safeSymlinksOnly=true",
+            );
+            expect(node_fs.existsSync(path.join(extract, "b"))).toBe(false);
+        } finally {
+            node_fs.rmSync(sandbox, { recursive: true, force: true });
+        }
+    });
+
     it("extract a zip file that attempt to write file outside output folder, case 1, safeSymlinksOnly=true", async () => {
         await expectNamedError(
             () =>

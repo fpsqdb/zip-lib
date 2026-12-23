@@ -351,6 +351,37 @@ describe("fs helper", () => {
     });
 
     describe("realpathExistingPrefix", () => {
+        it("identifies parent traversal after a component that does not exist yet", async () => {
+            const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "zl-fs-"));
+            try {
+                const realSandbox = await fs.realpath(sandbox);
+                const target = `${sandbox}${path.sep}missing${path.sep}..`;
+                expect(await exfs.resolvePathForSymlink(target)).toMatchObject({
+                    hasUnresolvedParentTraversal: true,
+                });
+                expect(await exfs.resolvePathForSymlink(realSandbox)).toEqual({
+                    path: realSandbox,
+                    hasUnresolvedParentTraversal: false,
+                });
+
+                const existing = path.join(sandbox, "existing");
+                await fs.mkdir(existing);
+                const safeTarget = `${existing}${path.sep}..`;
+                expect(await exfs.resolvePathForSymlink(safeTarget)).toEqual({
+                    path: realSandbox,
+                    hasUnresolvedParentTraversal: false,
+                });
+
+                const link = path.join(sandbox, "link");
+                await fs.symlink(`missing${path.sep}..`, link);
+                expect(await exfs.resolvePathForSymlink(link)).toMatchObject({
+                    hasUnresolvedParentTraversal: true,
+                });
+            } finally {
+                await fs.rm(sandbox, { recursive: true, force: true });
+            }
+        });
+
         it("resolves a link whose target does not exist", async () => {
             const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "zl-fs-"));
             try {

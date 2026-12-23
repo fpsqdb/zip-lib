@@ -376,6 +376,33 @@ describe("unzip, safeSymlinksOnly=false", () => {
 });
 
 describe("unzip, safeSymlinksOnly=true", () => {
+    it("allows a safe relative link when the target folder is supplied through an alias, safeSymlinksOnly=true", async () => {
+        const SYMLINK_MODE = 0o120000 | 0o0777;
+        const sandbox = node_fs.mkdtempSync(path.join(node_fs.realpathSync(os.tmpdir()), "zl-"));
+        const targetFolder = path.join(sandbox, "target");
+        const aliasFolder = path.join(sandbox, "alias");
+        const zipPath = path.join(sandbox, "safe-link.zip");
+        try {
+            node_fs.mkdirSync(targetFolder);
+            node_fs.writeFileSync(path.join(targetFolder, "target.txt"), "target");
+            node_fs.symlinkSync(targetFolder, aliasFolder, process.platform === "win32" ? "junction" : "dir");
+            await writeZip(zipPath, [{ name: "link", data: "target.txt", mode: SYMLINK_MODE }]);
+
+            // The target path and fs.realpath(targetFolder) differ textually. A safe relative
+            // link must still be checked against the canonical target folder.
+            await zl.extract(zipPath, aliasFolder, {
+                overwrite: false,
+                safeSymlinksOnly: true,
+                symlinkAsFileOnWindows: false,
+            });
+            expect(await node_fs.promises.realpath(path.join(aliasFolder, "link"))).toBe(
+                path.join(targetFolder, "target.txt"),
+            );
+        } finally {
+            node_fs.rmSync(sandbox, { recursive: true, force: true });
+        }
+    });
+
     it("refuses parent traversal after a component that a later entry creates as a link, safeSymlinksOnly=true", async () => {
         const SYMLINK_MODE = 0o120000 | 0o0777;
         const sandbox = node_fs.mkdtempSync(path.join(node_fs.realpathSync(os.tmpdir()), "zl-"));

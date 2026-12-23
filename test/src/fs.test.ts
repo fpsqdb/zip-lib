@@ -352,7 +352,9 @@ describe("fs helper", () => {
 
     describe("realpathExistingPrefix", () => {
         it("identifies parent traversal after a component that does not exist yet", async () => {
-            const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "zl-fs-"));
+            // Windows temp paths can use an 8.3 short-name alias while fs.realpath returns the
+            // long name. Start with the canonical path when comparing resolved path strings.
+            const sandbox = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "zl-fs-")));
             try {
                 const realSandbox = await fs.realpath(sandbox);
                 const target = `${sandbox}${path.sep}missing${path.sep}..`;

@@ -230,10 +230,19 @@ class EntryContext implements IEntryContext {
         linkFilePath: string,
     ): Promise<IOutsideTargetInfo> {
         const fileDir = path.dirname(linkFilePath);
+        // `targetFolder` can use a Windows short-name alias (for example RUNNER~1) while
+        // `realTargetFolder` uses the long name returned by fs.realpath(). Build relative target
+        // paths from the canonical folder so the final comparison does not mix those aliases.
+        const realFileDir = path.resolve(
+            this.realTargetFolder,
+            path.relative(this.targetFolder, fileDir),
+        );
         // Keep the target raw here: `path.join` would collapse "l/.." into the link folder
         // itself (e.g. "extract/l/.." -> "extract"), losing the link the kernel follows
         // before handling "..". `path.resolve` below is only used for the textual check.
-        const rawTarget = path.isAbsolute(linkTarget) ? linkTarget : `${fileDir}${path.sep}${linkTarget}`;
+        const rawTarget = path.isAbsolute(linkTarget)
+            ? linkTarget
+            : `${realFileDir}${path.sep}${linkTarget}`;
         const textualTarget = path.resolve(rawTarget);
         if (exfs.isOutside(this.realTargetFolder, textualTarget)) {
             return { isOutside: true, resolvedPath: textualTarget };

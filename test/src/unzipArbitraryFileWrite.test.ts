@@ -395,8 +395,9 @@ describe("unzip, safeSymlinksOnly=true", () => {
                 safeSymlinksOnly: true,
                 symlinkAsFileOnWindows: false,
             });
+            const canonicalTargetFolder = await node_fs.promises.realpath(targetFolder);
             expect(await node_fs.promises.realpath(path.join(aliasFolder, "link"))).toBe(
-                path.join(targetFolder, "target.txt"),
+                path.join(canonicalTargetFolder, "target.txt"),
             );
         } finally {
             node_fs.rmSync(sandbox, { recursive: true, force: true });

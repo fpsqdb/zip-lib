@@ -479,8 +479,17 @@ export class Unzip extends Cancelable {
         }
     }
 
-    private openZipFileStream(zfile: yauzl.ZipFile, entry: yauzl.Entry): Promise<Readable> {
-        return zfile.openReadStreamPromise(entry);
+    private openZipFileStream(
+        zfile: yauzl.ZipFile,
+        entry: yauzl.Entry,
+        captureError: (error: Error) => void,
+    ): Promise<Readable> {
+        return zfile.openReadStreamPromise(entry).then((readStream) => {
+            // Attach the listener before this wrapper resolves, so the caller cannot resume with an
+            // unobserved stream while it prepares the target.
+            readStream.on("error", captureError);
+            return readStream;
+        });
     }
 
     private async extractEntry(
@@ -500,8 +509,17 @@ export class Unzip extends Cancelable {
             error.name = "AFWRITE";
             throw error;
         }
-        const readStream = await this.openZipFileStream(zfile, entry);
-        await this.writeEntryToFile(readStream, entry, entryContext, token);
+        const readStreamState: { error?: Error } = {};
+        const readStream = await this.openZipFileStream(zfile, entry, (error) => {
+            readStreamState.error = error;
+        });
+        try {
+            await this.writeEntryToFile(readStream, entry, entryContext, token, readStreamState);
+        } finally {
+            if (!readStream.destroyed) {
+                readStream.destroy();
+            }
+        }
     }
 
     private async writeEntryToFile(
@@ -509,6 +527,7 @@ export class Unzip extends Cancelable {
         entry: yauzl.Entry,
         entryContext: IEntryContext,
         token: CancellationToken,
+        readStreamState: { readonly error?: Error },
     ): Promise<void> {
         try {
             const filePath = entryContext.getFilePath();
@@ -516,6 +535,9 @@ export class Unzip extends Cancelable {
             // see https://unix.stackexchange.com/questions/193465/what-file-mode-is-a-symlink
             const isSymlink = (mode & 0o170000) === 0o120000;
             if (isSymlink && !this.symlinkToFile()) {
+                if (readStreamState.error) {
+                    throw readStreamState.error;
+                }
                 const linkContent = await this.readStreamContent(readStream, token);
 
                 const linkTarget = this.options?.safeSymlinksOnly
@@ -535,7 +557,15 @@ export class Unzip extends Cancelable {
                 await entryContext.inspectPath(filePath);
             } else {
                 await entryContext.ensureFolder(path.dirname(filePath));
-                const fileStream = (await this.openWriteStream(filePath, mode, entryContext)).createWriteStream();
+                if (readStreamState.error) {
+                    throw readStreamState.error;
+                }
+                const fileHandle = await this.openWriteStream(filePath, mode, entryContext);
+                if (readStreamState.error) {
+                    await fileHandle.close();
+                    throw readStreamState.error;
+                }
+                const fileStream = fileHandle.createWriteStream();
                 const pipelinePromise = pipeline(readStream, fileStream);
 
                 const disposeCancel = token.onCancelled(() => {

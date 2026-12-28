@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as zl from "../../src";
@@ -43,6 +45,59 @@ describe("unzip", () => {
             }),
         ).rejects.toBeDefined();
     });
+
+    const damagedDataTestName = "rejects damaged file data without an uncaught stream error";
+    it(damagedDataTestName, async () => {
+        if (process.env.ZIP_LIB_DAMAGED_DATA_CHILD === "1") {
+            const directory = process.env.ZIP_LIB_DAMAGED_DATA_DIRECTORY;
+            if (!directory) {
+                throw new Error("Missing directory for the damaged data child process");
+            }
+            await expect(
+                zl.extract(path.join(directory, "damaged.zip"), path.join(directory, "unpacked")),
+            ).rejects.toBeDefined();
+            return;
+        }
+
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "zip-lib-damaged-file-"));
+        const zipPath = path.join(tempDir, "damaged.zip");
+        await fs.writeFile(
+            zipPath,
+            Buffer.from(
+                "UEsDBBQAAAgIAAAAIQAc30QhCAAAAGMAAAAFAAAAYS50eHT//////////1BLAQIUAxQAAAgIAAAAIQAc30QhCAAAAGMAAAAFAAAAAAAAAAAAAACkgQAAAABhLnR4dFBLBQYAAAAAAQABADMAAAArAAAAAAA=",
+                "base64",
+            ),
+        );
+
+        const repositoryRoot = path.resolve(__dirname, "../..");
+
+        try {
+            const result = spawnSync(
+                process.execPath,
+                [
+                    path.join(repositoryRoot, "node_modules/vitest/vitest.mjs"),
+                    "run",
+                    __filename,
+                    "-t",
+                    damagedDataTestName,
+                ],
+                {
+                    cwd: repositoryRoot,
+                    encoding: "utf8",
+                    env: {
+                        ...process.env,
+                        ZIP_LIB_DAMAGED_DATA_CHILD: "1",
+                        ZIP_LIB_DAMAGED_DATA_DIRECTORY: tempDir,
+                    },
+                },
+            );
+
+            expect(result.error).toBeUndefined();
+            expect(result.status, result.stderr).toBe(0);
+        } finally {
+            await fs.rm(tempDir, { recursive: true, force: true });
+        }
+    }, 15_000);
 
     it("file name encoding", async () => {
         const expectedFileName = "¹ º » ¼ ½ ¾.txt";
